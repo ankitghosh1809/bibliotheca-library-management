@@ -131,12 +131,6 @@ The system ships with 8 sample books across Technology, Fiction, and Self-Help g
 
 ---
 
-## Screenshots
-
-> Run the app and visit `http://localhost:5000` to see the full UI.
-
----
-
 ## License
 
 MIT License. Free to use, modify, and distribute.
