@@ -1,139 +1,164 @@
 # 📚 Bibliotheca — Library Management System
 
-A full-stack **Library Management System** built with **Python (Flask)** for the backend and vanilla **HTML/CSS/JavaScript** for the frontend. Designed for college or institution libraries to manage book lending, calculate fines automatically, and generate financial reports.
+A library system for a college or institution: member accounts, barcoded book copies, issue and return at a desk, reservations, fines and payments. Python (Flask + SQLAlchemy) on the back, plain HTML, CSS and JavaScript on the front, no build step.
+
+**Live demo:** <https://bibliotheca-library-management.vercel.app>
 
 ---
 
-## Features
+## What it does
 
-- **Book Catalogue** — Browse all books with availability status, author, genre, and price.
-- **Borrowing Interface** — Shows only available books; quick-pick chips for fast issuing.
-- **Name-Based Returns** — Borrowers are looked up by name; handles multiple concurrent borrows.
-- **Automated Fine Calculation** — ₹5/day after the 14-day due date; previewed before return.
-- **Damage & Loss Penalties** — ₹150 flat fee for damaged books; 2× book price for lost books.
-- **Case-Insensitive ID Handling** — Book IDs are stored and matched without case sensitivity.
-- **Due Date Tracking** — Every borrow auto-sets a 14-day return deadline.
-- **Financial Reporting** — Dashboard with total revenue, fines, penalties, and overdue list.
-- **Manage Catalogue** — Add or remove books; deletion blocked if book is currently borrowed.
-- **Transaction History** — Filterable log of all borrow/return events with full charge breakdown.
+| Who | Can do |
+|-----|--------|
+| Visitor | Search the catalogue and see what is on the shelf |
+| Member | See loans, due dates, charges and receipts; renew; reserve books that are out |
+| Librarian | Issue and return with a barcode scanner; add members and books (one at a time or CSV, with ISBN lookup); take payments; reports and CSV exports |
+| Admin | All of that, plus staff accounts, waiving charges, sending reminders and the activity log |
+
+Email reminders (due soon, overdue, reserved book ready) are optional.
 
 ---
 
-## Tech Stack
+## Run it on your computer
 
-| Layer     | Technology                      |
-|-----------|---------------------------------|
-| Backend   | Python 3.10+, Flask, flask-cors |
-| Frontend  | HTML5, CSS3, Vanilla JavaScript |
-| Storage   | JSON flat-files (no database)   |
-| Fonts     | Playfair Display, DM Sans, DM Mono (Google Fonts) |
-
----
-
-## Project Structure
-
-```
-library-management-system/
-│
-├── app.py                  # Flask application — all API routes
-├── requirements.txt        # Python dependencies
-│
-├── data/
-│   ├── books.json          # Book catalogue (persistent)
-│   └── transactions.json   # Borrow/return log (persistent)
-│
-├── templates/
-│   └── index.html          # Single-page frontend
-│
-└── static/
-    ├── style.css           # Styling — editorial / warm aesthetic
-    └── script.js           # Frontend logic — API calls, DOM rendering
-```
-
----
-
-## Getting Started
-
-### 1. Clone the repository
+Needs Python 3.11 or newer.
 
 ```bash
-git clone https://github.com/your-username/library-management-system.git
-cd library-management-system
-```
-
-### 2. Create a virtual environment
-
-```bash
+git clone https://github.com/ankitghosh1809/bibliotheca-library-management.git
+cd bibliotheca-library-management
 python -m venv venv
-source venv/bin/activate       # macOS / Linux
-venv\Scripts\activate          # Windows
-```
-
-### 3. Install dependencies
-
-```bash
+source venv/bin/activate          # Windows: venv\Scripts\activate
 pip install -r requirements.txt
+cp .env.example .env              # Windows: copy .env.example .env
 ```
 
-### 4. Run the application
+Open `.env` and set `ADMIN_PASSWORD` (add `SEED_SAMPLE_BOOKS=1` if you want 8 sample books), then:
 
 ```bash
 python app.py
 ```
 
-Open your browser and visit: **http://localhost:5000**
+Visit <http://localhost:5000> and sign in as `admin`. You will be asked to choose a new password. Data is kept in `instance/library.db`.
 
 ---
 
-## API Reference
+## Put it online (Vercel)
 
-All endpoints return JSON with a `success` boolean and either `data` or `message`.
+A hosted app has no permanent disk, so it needs a PostgreSQL database. Neon and Supabase both work.
 
-### Books
+1. Create the database and copy its **pooled** connection string.
+2. In Vercel, open **Project → Settings → Environment Variables** and add:
 
-| Method | Endpoint                   | Description                        |
-|--------|----------------------------|------------------------------------|
-| GET    | `/api/books`               | Fetch entire catalogue             |
-| GET    | `/api/books/available`     | Fetch only available books         |
-| POST   | `/api/books`               | Add a new book                     |
-| DELETE | `/api/books/<book_id>`     | Remove a book (if not borrowed)    |
+   | Name | Value |
+   |------|-------|
+   | `DATABASE_URL` | the connection string |
+   | `SECRET_KEY` | output of `python -c "import secrets; print(secrets.token_hex(32))"` |
+   | `ADMIN_USERNAME` | for example `admin` |
+   | `ADMIN_PASSWORD` | a temporary password, 8 characters or more |
 
-### Borrowing & Returns
+3. Deploy. The tables are created on the first start.
 
-| Method | Endpoint         | Description                              |
-|--------|------------------|------------------------------------------|
-| POST   | `/api/borrow`    | Issue a book to a borrower               |
-| POST   | `/api/return`    | Return a book (name-based lookup)        |
-| GET    | `/api/check-fine`| Preview overdue fine without returning   |
+Until `DATABASE_URL` and `SECRET_KEY` are set, the site only says *Not set up yet*.
 
-### Transactions & Reports
+**Email reminders:** add `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` and a random `CRON_SECRET`. `vercel.json` runs the daily job at 03:30 UTC (09:00 IST).
 
-| Method | Endpoint              | Description                              |
-|--------|-----------------------|------------------------------------------|
-| GET    | `/api/transactions`   | All transactions (filterable by status)  |
-| GET    | `/api/report`         | Financial summary + overdue list         |
+**Other hosts:** run it with any WSGI server (for example `gunicorn app:app`), set the same variables plus `SESSION_COOKIE_SECURE=1`, and call `/api/cron/daily` once a day with the header `Authorization: Bearer <CRON_SECRET>`.
 
 ---
 
-## Fine & Penalty Policy
+## Setting up your library
 
-| Scenario       | Charge                        |
-|----------------|-------------------------------|
-| Overdue return | ₹5 per day past the due date  |
-| Damaged book   | ₹5/day fine + ₹150 flat fee   |
-| Lost book      | 2× the book's catalogue price |
+1. Sign in as the admin and add librarian accounts under **Staff**.
+2. **Books → Import CSV**, one row per physical copy: `barcode,title,author,genre,price,isbn`. There is a template button. You can also add books one at a time: scan the ISBN and the title and author are filled in from Open Library.
+3. Label each copy with its barcode. A USB scanner that behaves like a keyboard and sends Enter needs no setup.
+4. **Members → Import CSV**: `member_id,name,email`, up to 200 rows at a time. Download the temporary passwords and hand them out. Each one must be changed at first sign-in.
+
+**Moving data from the first version** (only into an empty catalogue):
+
+```bash
+flask --app app import-legacy data/books.json data/transactions.json
+```
+
+Old charges are recorded as paid. Give imported members a password with **Reset password** on their page.
+
+**Locked out of the admin account?** Create another one: `flask --app app create-admin rescue`.
 
 ---
 
-## Sample Books (Pre-loaded)
+## Lending rules
 
-The system ships with 8 sample books across Technology, Fiction, and Self-Help genres, all priced and ready to borrow.
+| Rule | Default | Setting |
+|------|---------|---------|
+| Loan period | 14 days | `LOAN_DAYS` |
+| Books at once | 3 | `MAX_LOANS` |
+| Renewals | 2, unless someone is waiting | `MAX_RENEWALS` |
+| Late return | ₹5 a day, never more than the book's price | `FINE_PER_DAY` |
+| Damaged book | late fine + ₹150 | `DAMAGE_FEE` |
+| Lost book | 2 × price | `LOST_MULTIPLIER` |
+| Reserved copy | kept for 3 days | `HOLD_DAYS` |
+
+A member cannot borrow while they have an overdue book or an unpaid charge. Unpaid charges also block renewals and reservations.
+
+---
+
+## Security and data
+
+- Passwords are hashed. Five wrong tries lock an account for 15 minutes. Sessions last 8 hours.
+- Every change needs a CSRF token. The page runs under a strict Content-Security-Policy and never inserts data as HTML.
+- Names, IDs, emails and loans are visible only to staff and to the member concerned.
+- Money is stored as whole paise, and simultaneous requests cannot issue one copy twice or collect one charge twice.
+- CSV exports are protected against spreadsheet formula injection.
+- **Back up your data:** turn on your database provider's backups and download the CSV files from **Reports** now and then.
+
+---
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+This uses a temporary SQLite file. To run against PostgreSQL:
+
+```bash
+TEST_DATABASE_URL=postgresql://user:password@localhost:5432/throwaway pytest
+```
+
+> ⚠️ That **deletes everything** in the database's `public` schema. Never point it at real data.
+
+---
+
+## Project layout
+
+```
+app.py                  entry point
+library/
+  __init__.py           app setup, security headers, error replies
+  config.py             settings from environment variables
+  models.py             database tables
+  auth.py               sign-in, sessions, CSRF, lockout
+  services/             lending rules, imports, ISBN lookup, reminders
+  routes/               the JSON API
+templates/index.html    page shell
+public/static/          style.css and the JavaScript modules
+tests/                  pytest suite
+data/                   sample books, and the first version's data
+```
+
+## API
+
+All replies are JSON; errors look like `{"error": "..."}`. `GET /api/auth/session` returns a `csrf` value: send it as `X-CSRF-Token` on every `POST`, `PATCH` and `DELETE`.
+
+| Who | Endpoints |
+|-----|-----------|
+| Anyone | `GET /api/books`, `/api/auth/*` |
+| Member | `GET /api/me`, `POST /api/loans/<id>/renew`, `POST /api/holds`, `DELETE /api/holds/<id>` |
+| Staff | `/api/issue`, `/api/loans`, `/api/members`, `/api/books` (changes), `/api/copies/<id>`, `/api/isbn/<isbn>`, `/api/report`, `/api/export/<name>.csv` |
+| Admin | `/api/staff`, `/api/charges/<id>/waive`, `/api/reminders`, `/api/audit` |
 
 ---
 
 ## License
 
-MIT License. Free to use, modify, and distribute.
-
-## 🌐 Live Demo
-[https://bibliotheca-library-management.vercel.app](https://bibliotheca-library-management.vercel.app)
+MIT. See [LICENSE](LICENSE).

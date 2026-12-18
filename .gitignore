@@ -11,6 +11,8 @@ env/
 # Flask
 instance/
 .webassets-cache
+*.db
+.pytest_cache/
 
 # IDE
 .vscode/
