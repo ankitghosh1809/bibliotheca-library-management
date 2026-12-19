@@ -4,18 +4,9 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
+from conftest import copy_status, give_back
 from library import utils
 from library.models import Hold, db
-
-
-def copy_status(admin, barcode):
-    books = admin.get(f"/api/books?q={barcode}").get_json()["books"]
-    return next(c["status"] for b in books for c in b["copies"] if c["barcode"] == barcode)
-
-
-def give_back(admin, barcode, condition="good"):
-    loan = admin.get(f"/api/loans/lookup?barcode={barcode}").get_json()["loan"]
-    return admin.post(f"/api/loans/{loan['id']}/return", {"condition": condition})
 
 
 @pytest.mark.parametrize("condition", ["lost", "damaged"])

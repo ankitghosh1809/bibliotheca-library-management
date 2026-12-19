@@ -1,0 +1,10 @@
+Database migrations for Bibliotheca (Alembic, through Flask-Migrate).
+
+The app applies them by itself at start-up. By hand:
+
+    flask --app app db upgrade                      apply any that are waiting
+    flask --app app db migrate -m "what changed"    write a new one after editing library/models.py
+    flask --app app db current                      which one this database is on
+    flask --app app db downgrade                    undo the latest one
+
+Read library/schema.py and migrations/env.py before writing your first migration.

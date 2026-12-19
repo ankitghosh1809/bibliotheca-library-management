@@ -7,7 +7,7 @@ from werkzeug.security import generate_password_hash
 from ..auth import admin_only, current_user, signed_in, staff_only, temporary_password
 from ..models import ACTIVE_HOLDS, STAFF_ROLES, Charge, Hold, Loan, Payment, User, audit, db
 from ..serializers import charge_json, hold_json, loan_json, member_json, payment_json
-from ..services.circulation import borrowing_blocks, get_or_404, open_loans, unpaid_total
+from ..services.circulation import borrowing_blocks, get_or_404, open_loans, undoable_returns, unpaid_total
 from ..services.importer import read_csv
 from ..utils import ApiError, clean_code, clean_email, clean_text, json_body, rupees
 from .catalogue import PER_PAGE, search_args, search_pattern
@@ -15,11 +15,13 @@ from .catalogue import PER_PAGE, search_args, search_pattern
 bp = Blueprint("members", __name__, url_prefix="/api")
 
 
-def account(member: User) -> dict:
-    """Everything about one member: loans, reservations, charges and receipts."""
+def account(member: User, staff: User | None = None) -> dict:
+    """Everything about one member: loans, reservations, charges and receipts.
+    Staff also learn which past returns they could still undo."""
     history = db.session.scalars(
         select(Loan).where(Loan.member_id == member.id, Loan.returned_on.is_not(None))
-        .order_by(Loan.returned_on.desc(), Loan.id.desc()).limit(50))
+        .order_by(Loan.returned_on.desc(), Loan.id.desc()).limit(50)).all()
+    undoable = undoable_returns(history, staff) if staff else set()
     holds = db.session.scalars(
         select(Hold).where(Hold.member_id == member.id, Hold.status.in_(ACTIVE_HOLDS)).order_by(Hold.id))
     unpaid = db.session.scalars(
@@ -34,7 +36,7 @@ def account(member: User) -> dict:
         "blocks": borrowing_blocks(member),
         "unpaid": rupees(unpaid_total(member.id)),
         "loans": [loan_json(loan) for loan in open_loans(member.id)],
-        "history": [loan_json(loan) for loan in history],
+        "history": [{**loan_json(loan), **({"can_undo": loan.id in undoable} if staff else {})} for loan in history],
         "holds": [hold_json(hold) for hold in holds],
         "charges": [charge_json(c) for c in [*unpaid, *settled]],
         "payments": [payment_json(p) for p in payments],
@@ -132,7 +134,7 @@ def import_members():
 @bp.get("/members/<int:member_id>")
 @staff_only
 def get_member(member_id):
-    return jsonify(account(_member(member_id)))
+    return jsonify(account(_member(member_id), staff=current_user()))
 
 
 @bp.patch("/members/<int:member_id>")

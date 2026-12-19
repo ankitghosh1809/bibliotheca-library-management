@@ -3,7 +3,7 @@
 import { onSessionLost, post, refreshSession, session } from "./api.js";
 import { attempt, fill, go, h } from "./dom.js";
 import { myBooks } from "./views/account.js";
-import { activity, staff } from "./views/admin.js";
+import { activity, closedDays, staff } from "./views/admin.js";
 import { changePassword, signIn } from "./views/auth.js";
 import { books } from "./views/books.js";
 import { catalogue } from "./views/catalogue.js";
@@ -23,6 +23,7 @@ const ROUTES = {
   books: { title: "Books", view: books, tab: true, roles: STAFF },
   loans: { title: "Loans", view: loans, tab: true, roles: STAFF },
   reports: { title: "Reports", view: reports, tab: true, roles: STAFF },
+  closed: { title: "Closed days", view: closedDays, tab: true, roles: STAFF },
   staff: { title: "Staff", view: staff, tab: true, roles: ["admin"] },
   activity: { title: "Activity", view: activity, tab: true, roles: ["admin"] },
   signin: { title: "Sign in", view: signIn },

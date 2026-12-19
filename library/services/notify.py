@@ -10,14 +10,16 @@ from sqlalchemy.exc import IntegrityError
 
 from ..models import Book, Hold, Loan, ReminderLog, User, db
 from ..utils import ApiError, today
-from .circulation import expire_holds, lock
+from . import opening
+from .circulation import due_date, expire_holds, late_days, lock
 
 DUE_SOON_DAYS = 2
 
 
 def expire_all_holds() -> int:
     stale = db.session.scalars(
-        select(Hold.book_id).where(Hold.status == "ready", Hold.ready_until < today()).distinct()
+        select(Hold.book_id).where(Hold.status == "ready", Hold.ready_until <= opening.overdue_cutoff(today()))
+        .distinct()
     ).all()
     count = 0
     for book_id in stale:
@@ -35,16 +37,17 @@ def _pending() -> list[tuple[str, str, str, str]]:
         select(Loan).join(User, Loan.member_id == User.id).where(Loan.returned_on.is_(None), *reachable)
     )
     for loan in open_loans:
-        days_left = (loan.due_on - today()).days
+        due = due_date(loan)  # a due date on a closed day means the next open day
+        late = late_days(loan)
         title = loan.copy.book.title
-        if 0 <= days_left <= DUE_SOON_DAYS:
-            key = f"due:{loan.id}:{loan.due_on}"
-            subject = f"Due {loan.due_on:%d %b}: {title}"
-            line = f"'{title}' is due back on {loan.due_on:%d %B %Y}."
-        elif days_left < 0:
-            key = f"overdue:{loan.id}:{(-days_left - 1) // 7}"  # at most once a week
+        if late:
+            key = f"overdue:{loan.id}:{(late - 1) // 7}"  # at most once a week
             subject = f"Overdue: {title}"
-            line = f"'{title}' was due on {loan.due_on:%d %B %Y}. A daily fine applies until it is returned."
+            line = f"'{title}' was due on {due:%d %B %Y}. A fine builds up for each day the library is open until it is returned."
+        elif 0 <= (due - today()).days <= DUE_SOON_DAYS:
+            key = f"due:{loan.id}:{due}"
+            subject = f"Due {due:%d %b}: {title}"
+            line = f"'{title}' is due back on {due:%d %B %Y}."
         else:
             continue
         messages.append((key, loan.member.email, subject, f"Hello {loan.member.name},\n\n{line}\n"))
@@ -53,9 +56,10 @@ def _pending() -> list[tuple[str, str, str, str]]:
         select(Hold).join(User, Hold.member_id == User.id).where(Hold.status == "ready", *reachable)
     )
     for hold in ready:
+        until = opening.next_open_day(hold.ready_until)
         body = (f"Hello {hold.member.name},\n\n'{hold.book.title}' is ready for you. "
-                f"Please collect it by {hold.ready_until:%d %B %Y}.\n")
-        messages.append((f"ready:{hold.id}:{hold.ready_until}", hold.member.email,
+                f"Please collect it by {until:%d %B %Y}.\n")
+        messages.append((f"ready:{hold.id}:{until}", hold.member.email,
                          f"Ready to collect: {hold.book.title}", body))
 
     sent = set(db.session.scalars(select(ReminderLog.key).where(ReminderLog.key.in_([m[0] for m in messages]))))

@@ -1,6 +1,7 @@
 """Settings, read from environment variables. See .env.example for the full list."""
 
 import os
+import re
 import secrets
 from datetime import timedelta
 from pathlib import Path
@@ -23,6 +24,9 @@ _DEFAULTS = {
     "MAX_LOANS": "3",
     "MAX_RENEWALS": "2",
     "HOLD_DAYS": "3",
+    "UNDO_HOURS": "24",         # how long a librarian may undo a return (admins: always)
+    "CLOSED_WEEKDAYS": "",      # the weekly day(s) off, e.g. "sun" or "sat,sun"
+    "AUTO_MIGRATE": "1",        # update the tables when the app starts
     "CRON_SECRET": "",
     "SMTP_HOST": "",
     "SMTP_PORT": "587",
@@ -33,7 +37,23 @@ _DEFAULTS = {
     "ADMIN_PASSWORD": "",
     "SEED_SAMPLE_BOOKS": "",
 }
-_NUMBERS = ("LOAN_DAYS", "MAX_LOANS", "MAX_RENEWALS", "HOLD_DAYS", "SMTP_PORT")
+_NUMBERS = ("LOAN_DAYS", "MAX_LOANS", "MAX_RENEWALS", "HOLD_DAYS", "UNDO_HOURS", "SMTP_PORT")
+WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+def parse_weekdays(text: str) -> frozenset[int]:
+    """'sun' or 'Saturday, Sunday' -> {6} or {5, 6} (Monday is 0)."""
+    days = set()
+    for word in re.split(r"[,\s]+", text.strip().lower()):
+        if not word:
+            continue
+        found = [i for i, name in enumerate(WEEKDAYS) if word in (name.lower(), name[:3].lower())]
+        if not found:
+            raise ValueError(f"CLOSED_WEEKDAYS: '{word}' is not a day of the week. Use names like sun or saturday.")
+        days.add(found[0])
+    if len(days) == len(WEEKDAYS):
+        raise ValueError("CLOSED_WEEKDAYS can't close every day of the week.")
+    return frozenset(days)
 
 
 def normalise_database_url(url: str) -> str:
@@ -65,6 +85,8 @@ def load_config(overrides: dict | None = None) -> dict:
         config[name] = int(config[name])
     for name in ("FINE_PER_DAY", "DAMAGE_FEE", "LOST_MULTIPLIER"):
         float(config[name])  # a typo should stop start-up, not a return at the desk
+    config["CLOSED_WEEKDAY_SET"] = parse_weekdays(config["CLOSED_WEEKDAYS"])
+    config["AUTO_MIGRATE"] = str(config["AUTO_MIGRATE"]).strip().lower() not in ("0", "false", "no", "off")
 
     database_url = env.get("DATABASE_URL") or env.get("POSTGRES_URL")
     secret = env.get("SECRET_KEY")

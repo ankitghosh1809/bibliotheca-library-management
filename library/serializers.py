@@ -5,8 +5,9 @@ from zoneinfo import ZoneInfo
 
 from flask import current_app
 
-from .services.circulation import late_days, overdue_fine
-from .utils import rupees
+from .services import opening
+from .services.circulation import due_date, late_days, overdue_fine
+from .utils import receipt_no, rupees
 
 
 def _day(value):
@@ -17,10 +18,6 @@ def local_time(value) -> str:
     """A stored UTC time, shown in the library's timezone."""
     zone = ZoneInfo(current_app.config["TIMEZONE"])
     return value.replace(tzinfo=timezone.utc).astimezone(zone).strftime("%Y-%m-%d %H:%M")
-
-
-def receipt_no(payment_id):
-    return f"RCPT-{payment_id:06d}" if payment_id else None
 
 
 def book_json(book, *, staff: bool) -> dict:
@@ -50,7 +47,8 @@ def loan_json(loan, *, with_member=False) -> dict:
     data = {
         "id": loan.id, "txn_id": f"TXN-{loan.id:06d}",
         "barcode": loan.copy.barcode, "book_id": book.id, "title": book.title,
-        "issued_on": _day(loan.issued_on), "due_on": _day(loan.due_on), "returned_on": _day(loan.returned_on),
+        "issued_on": _day(loan.issued_on), "due_on": _day(due_date(loan) if is_open else loan.due_on),
+        "returned_on": _day(loan.returned_on),
         "outcome": loan.outcome, "renewals": loan.renewals,
         "overdue_days": late_days(loan) if is_open else 0,
         "fine_so_far": rupees(overdue_fine(loan, book.price_paise)) if is_open else 0,
@@ -65,7 +63,7 @@ def hold_json(hold, *, with_member=False) -> dict:
     data = {
         "id": hold.id, "book_id": hold.book_id, "title": hold.book.title, "status": hold.status,
         "barcode": hold.copy.barcode if ready and hold.copy else None,
-        "ready_until": _day(hold.ready_until) if ready else None,
+        "ready_until": _day(opening.next_open_day(hold.ready_until)) if ready else None,
     }
     if with_member:
         data["member"] = {"id": hold.member.id, "member_id": hold.member.code, "name": hold.member.name}
@@ -83,6 +81,8 @@ def charge_json(charge) -> dict:
 
 def payment_json(payment) -> dict:
     return {
-        "receipt_no": receipt_no(payment.id), "amount": rupees(payment.amount_paise),
+        "id": payment.id, "receipt_no": receipt_no(payment.id), "amount": rupees(payment.amount_paise),
         "method": payment.method, "reference": payment.reference, "at": local_time(payment.created_at),
+        "voided": payment.voided_at is not None, "void_reason": payment.void_reason,
+        "voided_at": local_time(payment.voided_at) if payment.voided_at else None,
     }

@@ -3,14 +3,15 @@
 import mimetypes
 
 from flask import Flask, jsonify, render_template, request
-from sqlalchemy.exc import IntegrityError, OperationalError
+from flask_migrate import Migrate
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from werkzeug.exceptions import HTTPException
 
 from . import auth
 from .cli import bootstrap, register_commands
 from .config import INSTANCE, ROOT, load_config
 from .models import db
-from .routes import catalogue, loans, members, reports
+from .routes import catalogue, closures, loans, members, reports
 from .utils import ApiError
 
 # Some Windows machines report .js as plain text, and browsers then refuse to run it.
@@ -40,7 +41,8 @@ def create_app(overrides: dict | None = None) -> Flask:
         return app
 
     db.init_app(app)
-    for blueprint in (auth.bp, catalogue.bp, loans.bp, members.bp, reports.bp):
+    Migrate(app, db, directory=str(ROOT / "migrations"))  # adds the `flask db` commands
+    for blueprint in (auth.bp, catalogue.bp, closures.bp, loans.bp, members.bp, reports.bp):
         app.register_blueprint(blueprint)
     register_commands(app)
     _register_error_handlers(app)
@@ -62,8 +64,9 @@ def create_app(overrides: dict | None = None) -> Flask:
     with app.app_context():
         try:
             bootstrap()
-        except OperationalError:
-            app.logger.exception("Database not reachable at start-up")
+        except SQLAlchemyError:
+            # Keep serving: the page can still say what is wrong, and `flask db upgrade` can still run.
+            app.logger.exception("Database not reachable, or its tables could not be updated, at start-up")
     return app
 
 

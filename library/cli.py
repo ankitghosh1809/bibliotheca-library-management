@@ -2,24 +2,17 @@
 
 import click
 from flask import current_app
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import generate_password_hash
 
 from .auth import MIN_PASSWORD
 from .config import ROOT
 from .models import Book, User, audit, db
+from .schema import schema_ready, upgrade_database
 from .services.importer import import_legacy
 from .services.notify import send_reminders
 from .utils import ApiError, clean_code, clean_text
-
-
-def create_tables() -> None:
-    with db.engine.begin() as connection:
-        if connection.dialect.name == "postgresql":
-            # several server instances may start together; take turns
-            connection.execute(text("SELECT pg_advisory_xact_lock(724011)"))
-        db.metadata.create_all(connection)
 
 
 def add_admin(username: str, name: str, password: str, *, must_change: bool) -> User:
@@ -38,9 +31,13 @@ def add_admin(username: str, name: str, password: str, *, must_change: bool) -> 
 
 
 def bootstrap() -> None:
-    """Safe to run on every start: tables, the first admin, and optional sample books."""
-    create_tables()
+    """Safe to run on every start: update the tables, make the first admin, add sample books."""
     config = current_app.config
+    if config["AUTO_MIGRATE"]:
+        upgrade_database()
+    if not schema_ready():
+        current_app.logger.warning("The database has no tables yet. Run: flask --app app db upgrade")
+        return
     try:
         if config["ADMIN_USERNAME"] and config["ADMIN_PASSWORD"] and not db.session.scalar(
                 select(User.id).where(User.role == "admin").limit(1)):
@@ -58,9 +55,8 @@ def bootstrap() -> None:
 def register_commands(app) -> None:
     @app.cli.command("init-db")
     def init_db():
-        """Create any missing tables."""
-        create_tables()
-        click.echo("Database ready.")
+        """Create or update the tables (the same as `flask db upgrade`)."""
+        click.echo("Database updated." if upgrade_database() else "Database already up to date.")
 
     @app.cli.command("create-admin")
     @click.argument("username")

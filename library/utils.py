@@ -69,6 +69,17 @@ def clean_email(value, label="Email"):
     return value
 
 
+def clean_date(value, label) -> date:
+    """A day written as 2026-12-25."""
+    text = value.strip() if isinstance(value, str) else ""
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text):
+        raise ApiError(f"{label} must be a date like 2026-12-25.")
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise ApiError(f"{label} is not a real date.") from None
+
+
 def clean_id(value, label):
     """A database id sent in a JSON body."""
     if type(value) is int and 0 < value < 2**31:
@@ -111,6 +122,10 @@ def to_paise(value, label="Amount") -> int:
 
 def rupees(paise: int):
     return paise / 100 if paise % 100 else paise // 100
+
+
+def receipt_no(payment_id):
+    return f"RCPT-{payment_id:06d}" if payment_id else None
 
 
 def csv_safe(value) -> str:

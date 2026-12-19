@@ -9,6 +9,7 @@ from flask import Blueprint, current_app, g, jsonify, request, session
 from sqlalchemy import select, update
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from .config import WEEKDAYS
 from .models import User, audit, db
 from .utils import ApiError, clean_text, json_body, utcnow
 
@@ -98,6 +99,8 @@ def _session_payload() -> dict:
             "damage_fee": float(config["DAMAGE_FEE"]),
             "lost_multiplier": float(config["LOST_MULTIPLIER"]),
             "max_loans": config["MAX_LOANS"],
+            "undo_hours": config["UNDO_HOURS"],
+            "closed_weekdays": [WEEKDAYS[day] for day in sorted(config["CLOSED_WEEKDAY_SET"])],
         },
     }
 

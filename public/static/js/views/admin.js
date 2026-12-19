@@ -1,9 +1,9 @@
 // Staff accounts and the activity log (admins only).
 
-import { get, patch, post, session } from "../api.js";
+import { del, get, patch, post, session } from "../api.js";
 import {
-  add, button, confirmDialog, field, fill, form, h, input, pageHead, section, select, showPassword, submit, table, tag,
-  when,
+  add, button, confirmDialog, dayWithWeekday, field, fill, form, h, input, pageHead, plural, section, select,
+  showPassword, submit, table, tag, toast, when,
 } from "../dom.js";
 
 export async function staff(root) {
@@ -48,6 +48,48 @@ export async function staff(root) {
 
   add(root, pageHead("Staff"), addForm, section("Accounts", results));
   await load();
+}
+
+export async function closedDays(root) {
+  const admin = session.user.role === "admin";
+  const results = h("div");
+
+  function show({ weekly, days }) {
+    const reopen = (entry) => confirmDialog("Reopen this day?",
+      `${dayWithWeekday(entry.day)} (${entry.reason}) counts as an ordinary open day again. Due dates that had moved `
+      + "because of it go back to where they were.", "Reopen", async () => {
+        show(await del(`/api/closed-days/${entry.id}`));
+      });
+    fill(results,
+      h("p", { class: "hint spaced" }, weekly.length
+        ? `Every ${weekly.join(" and ")} the library is closed. That is set by the server, not here.`
+        : "There is no weekly day off."),
+      table(["Date", "Reason", ...(admin ? [""] : [])],
+        days.map((entry) => [dayWithWeekday(entry.day), entry.reason,
+          ...(admin ? [button("Reopen", () => reopen(entry))] : [])]),
+        "No holidays are listed. The last 30 days and everything coming up appear here."));
+  }
+
+  const first = input({ type: "date", required: true });
+  const last = input({ type: "date" });
+  const reason = input({ required: true, maxLength: 100, placeholder: "e.g. Diwali" });
+  const addForm = form({ class: "form-card wide" }, async (element) => {
+    const result = await post("/api/closed-days", { from: first.value, to: last.value || undefined, reason: reason.value });
+    element.reset();
+    toast(result.already_closed
+      ? `${plural(result.added, "day")} closed. ${result.already_closed} were closed already.`
+      : `${plural(result.added, "day")} closed.`);
+    show(result);
+  },
+  h("h2", { class: "form-subtitle" }, "Close the library for a holiday"),
+  h("div", { class: "form-grid" }, field("First day", first), field("Last day", last, "optional, for several days"),
+    field("Reason", reason)),
+  h("p", { class: "hint spaced" }, "Nothing falls due on a closed day and no fine builds up. A book due on one is due "
+    + "the next open day. Members and staff see this in their due dates straight away."),
+  submit("Close these days"));
+
+  add(root, pageHead("Closed days"), admin ? addForm : null, section("Holidays", results));
+  show(await get("/api/closed-days"));
 }
 
 export async function activity(root) {

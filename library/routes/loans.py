@@ -6,8 +6,8 @@ from sqlalchemy import func, select
 from ..auth import admin_only, current_user, signed_in, staff_only
 from ..models import ACTIVE_HOLDS, Copy, Hold, Loan, User, db
 from ..serializers import charge_json, hold_json, loan_json, member_json, payment_json
-from ..services import circulation
-from ..utils import ApiError, clean_code, clean_id, clean_text, json_body, rupees, today
+from ..services import circulation, opening
+from ..utils import ApiError, clean_code, clean_date, clean_id, clean_text, json_body, rupees, today
 from .catalogue import PER_PAGE, search_args
 
 bp = Blueprint("loans", __name__, url_prefix="/api")
@@ -88,6 +88,25 @@ def return_book(loan_id):
         held_for=hold_json(held, with_member=True) if held else None)
 
 
+@bp.post("/loans/<int:loan_id>/undo-return")
+@staff_only
+def undo_return(loan_id):
+    loan = circulation.undo_return(loan_id, current_user())
+    db.session.commit()
+    return jsonify(loan=loan_json(loan, with_member=True))
+
+
+@bp.patch("/loans/<int:loan_id>/due")
+@staff_only
+def change_due_date(loan_id):
+    data = json_body()
+    new_due = clean_date(data.get("due_on"), "Due date")
+    reason = clean_text(data.get("reason"), "Reason", max_len=120)
+    loan, moved = circulation.change_due_date(loan_id, new_due, reason, current_user())
+    db.session.commit()
+    return jsonify(loan=loan_json(loan, with_member=True), moved_to_open_day=moved)
+
+
 def _own_or_staff(model, row_id, label):
     """Members may only touch their own records; others look as if they don't exist."""
     user = current_user()
@@ -114,7 +133,7 @@ def list_loans():
     filters = {
         "all": (),
         "open": (Loan.returned_on.is_(None),),
-        "overdue": (Loan.returned_on.is_(None), Loan.due_on < today()),
+        "overdue": (Loan.returned_on.is_(None), Loan.due_on <= opening.overdue_cutoff(today())),
         "returned": (Loan.outcome == "good",),
         "damaged": (Loan.outcome == "damaged",),
         "lost": (Loan.outcome == "lost",),
@@ -160,6 +179,15 @@ def take_payment(member_id):
     payment = circulation.take_payment(member_id, ids, data.get("method"), reference, current_user())
     db.session.commit()
     return jsonify(payment=payment_json(payment)), 201
+
+
+@bp.post("/payments/<int:payment_id>/void")
+@admin_only
+def void_payment(payment_id):
+    reason = clean_text(json_body().get("reason"), "Reason", max_len=150)
+    payment = circulation.void_payment(payment_id, reason, current_user())
+    db.session.commit()
+    return jsonify(payment=payment_json(payment))
 
 
 @bp.post("/charges/<int:charge_id>/waive")

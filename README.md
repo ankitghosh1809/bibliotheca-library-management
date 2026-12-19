@@ -12,8 +12,8 @@ A library system for a college or institution: member accounts, barcoded book co
 |-----|--------|
 | Visitor | Search the catalogue and see what is on the shelf |
 | Member | See loans, due dates, charges and receipts; renew; reserve books that are out |
-| Librarian | Issue and return with a barcode scanner; add members and books (one at a time or CSV, with ISBN lookup); take payments; reports and CSV exports |
-| Admin | All of that, plus staff accounts, waiving charges, sending reminders and the activity log |
+| Librarian | Issue and return with a barcode scanner; undo a return scanned by mistake; change a due date; add members and books (one at a time or CSV, with ISBN lookup); take payments; reports and CSV exports |
+| Admin | All of that, plus staff accounts, waiving charges, voiding receipts, closed days (holidays), sending reminders and the activity log |
 
 Email reminders (due soon, overdue, reserved book ready) are optional.
 
@@ -56,7 +56,7 @@ A hosted app has no permanent disk, so it needs a PostgreSQL database. Neon and 
    | `ADMIN_USERNAME` | for example `admin` |
    | `ADMIN_PASSWORD` | a temporary password, 8 characters or more |
 
-3. Deploy. The tables are created on the first start.
+3. Deploy. The tables are created on the first start, and brought up to date whenever a newer version starts (see [Updating the database](#updating-the-database)).
 
 Until `DATABASE_URL` and `SECRET_KEY` are set, the site only says *Not set up yet*.
 
@@ -72,6 +72,7 @@ Until `DATABASE_URL` and `SECRET_KEY` are set, the site only says *Not set up ye
 2. **Books → Import CSV**, one row per physical copy: `barcode,title,author,genre,price,isbn`. There is a template button. You can also add books one at a time: scan the ISBN and the title and author are filled in from Open Library.
 3. Label each copy with its barcode. A USB scanner that behaves like a keyboard and sends Enter needs no setup.
 4. **Members → Import CSV**: `member_id,name,email`, up to 200 rows at a time. Download the temporary passwords and hand them out. Each one must be changed at first sign-in.
+5. If the library has a weekly day off, set `CLOSED_WEEKDAYS` (for example `sun`). Add holidays as they come up under **Closed days** (see below).
 
 **Moving data from the first version** (only into an empty catalogue):
 
@@ -95,9 +96,47 @@ Old charges are recorded as paid. Give imported members a password with **Reset 
 | Late return | ₹5 a day, never more than the book's price | `FINE_PER_DAY` |
 | Damaged book | late fine + ₹150 | `DAMAGE_FEE` |
 | Lost book | 2 × price | `LOST_MULTIPLIER` |
-| Reserved copy | kept for 3 days | `HOLD_DAYS` |
+| Reserved copy | kept for 3 days (to the next open day if that is a closed one) | `HOLD_DAYS` |
+| Weekly day off | none | `CLOSED_WEEKDAYS` |
+| Undoing a return | librarians for 24 hours, administrators any time | `UNDO_HOURS` |
 
 A member cannot borrow while they have an overdue book or an unpaid charge. Unpaid charges also block renewals and reservations.
+
+### Closed days
+
+The library can have a weekly day off (`CLOSED_WEEKDAYS`, for example `sun` or `saturday,sunday`) and holidays. An administrator adds holidays under **Closed days**: one day or a range, with a reason, up to two years ahead (and as far back as 30 days, to fix a late entry). Librarians can see the list.
+
+- A book that would fall due on a closed day is due on the next open day. So is the pick-up deadline of a reserved copy.
+- Fines count only the days the library is open, and a book is overdue only once an open day has passed.
+- Dates are worked out when they are shown, and the stored dates are never rewritten. Adding a holiday therefore also moves the dates of books that are already out, and reopening that day moves them back.
+
+### Fixing mistakes
+
+| Mistake | How to fix it | Who |
+|---------|---------------|-----|
+| Scanned the wrong book as returned | **Undo this return** on the desk right after, or **Undo return** under *Past loans* on the member's page | Librarians for `UNDO_HOURS` hours after the return, administrators any time |
+| A payment entered by mistake | **Void** beside the receipt on the member's page, with a reason | Administrators |
+| A due date that needs to change | **Change due date** beside the loan on the member's page, with a reason | Staff |
+
+- **Undo a return.** The book goes back on loan to the same member, and any charges the return raised are cancelled. It is refused if the copy has been lent again since, if its status was changed afterwards (marked lost, for example), or if money was taken for the return: void that receipt first. If the copy had been set aside for the next person in the queue, that person goes back to waiting and keeps their place.
+- **Void a receipt.** The receipt stays on record, marked VOID, and no longer counts in the money totals (**Reports** shows it separately as *voided*). The charges it covered are owed again.
+- **Change a due date.** The new date must be between the day the book was issued and a year from today. A librarian can only move a loan that is not overdue, and not to a day in the past; an administrator can do both. A date on a closed day moves to the next open day.
+
+Each of these, and every change to the closed days, is written to the activity log with who did it and the reason.
+
+---
+
+## Updating the database
+
+The tables are managed with migrations (Alembic, through Flask-Migrate), kept in `migrations/`. You normally do nothing: when a newer version starts, it brings its database up to date by itself, once, even if several servers start at the same moment. A database made by the first release, before migrations existed, is recognised and updated without losing anything. **Take a backup before updating a library that holds real data.**
+
+To do it yourself, set `AUTO_MIGRATE=0` and run this before starting the new version, using the same `DATABASE_URL` as the app:
+
+```bash
+flask --app app db upgrade
+```
+
+Also useful: `flask --app app db current` (which version the database is on) and `flask --app app db downgrade` (undo the newest step). After you change `library/models.py`, write the migration with `flask --app app db migrate -m "what changed"` and read it before you commit it. The tests fail if the models and the migrations disagree.
 
 ---
 
@@ -137,9 +176,11 @@ library/
   __init__.py           app setup, security headers, error replies
   config.py             settings from environment variables
   models.py             database tables
+  schema.py             keeps the tables up to date, using migrations/
   auth.py               sign-in, sessions, CSRF, lockout
-  services/             lending rules, imports, ISBN lookup, reminders
+  services/             lending rules, closed days, imports, ISBN lookup, reminders
   routes/               the JSON API
+migrations/             database migrations (Alembic)
 templates/index.html    page shell
 public/static/          style.css and the JavaScript modules
 tests/                  pytest suite
@@ -153,9 +194,9 @@ All replies are JSON; errors look like `{"error": "..."}`. `GET /api/auth/sessio
 | Who | Endpoints |
 |-----|-----------|
 | Anyone | `GET /api/books`, `/api/auth/*` |
-| Member | `GET /api/me`, `POST /api/loans/<id>/renew`, `POST /api/holds`, `DELETE /api/holds/<id>` |
-| Staff | `/api/issue`, `/api/loans`, `/api/members`, `/api/books` (changes), `/api/copies/<id>`, `/api/isbn/<isbn>`, `/api/report`, `/api/export/<name>.csv` |
-| Admin | `/api/staff`, `/api/charges/<id>/waive`, `/api/reminders`, `/api/audit` |
+| Member | `GET /api/me`, `POST /api/loans/<id>/renew`, `POST /api/holds`, `DELETE /api/holds/<id>`, `GET /api/closed-days` |
+| Staff | `/api/issue`, `/api/loans`, `POST /api/loans/<id>/undo-return`, `PATCH /api/loans/<id>/due`, `/api/members`, `/api/books` (changes), `/api/copies/<id>`, `/api/isbn/<isbn>`, `/api/report`, `/api/export/<name>.csv` |
+| Admin | `/api/staff`, `/api/charges/<id>/waive`, `POST /api/payments/<id>/void`, `POST /api/closed-days`, `DELETE /api/closed-days/<id>`, `/api/reminders`, `/api/audit` |
 
 ---
 

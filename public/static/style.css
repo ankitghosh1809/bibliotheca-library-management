@@ -460,6 +460,12 @@ button.copy-chip:hover { border-color: var(--ink); }
 }
 .btn-outline:hover { border-color: var(--ink); background: rgba(28,22,16,0.04); }
 .btn-sm { padding: 4px 11px; font-size: 12.5px; }
+.btn-danger {
+    background: var(--red);
+    color: #fdfaf4;
+    margin-top: 8px;
+}
+.btn-danger:hover { filter: brightness(0.92); transform: translateY(-1px); }
 .btn:disabled { opacity: 0.5; cursor: default; }
 .btn:disabled:hover { transform: none; box-shadow: none; }
 .btn-row { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -597,7 +603,9 @@ button.copy-chip:hover { border-color: var(--ink); }
 .tag-active                           { background: var(--green-lite); color: var(--green); }
 .tag-damaged                          { background: #ffe9dc; color: #8f4200; }
 .tag-lost, .tag-overdue, .tag-unpaid  { background: var(--red-lite); color: var(--red); }
-.tag-waived, .tag-disabled            { background: rgba(28,22,16,0.08); color: var(--ink-mid); }
+.tag-waived, .tag-disabled, .tag-void { background: rgba(28,22,16,0.08); color: var(--ink-mid); }
+.tag-voided                           { background: var(--red-lite); color: var(--red); }
+.data-table s { color: var(--ink-soft); }
 
 .mono { font-family: var(--font-mono); font-size: 12.5px; }
 .empty-msg {

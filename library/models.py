@@ -3,15 +3,24 @@
 from datetime import date, datetime
 
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import ForeignKey, Index, String, event, text
+from sqlalchemy import ForeignKey, Index, MetaData, String, event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from .utils import utcnow
 
+# Every constraint gets a predictable name, so a later migration can change or drop it.
+NAMING_CONVENTION = {
+    "ix": "ix_%(column_0_label)s",
+    "uq": "uq_%(table_name)s_%(column_0_name)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+    "pk": "pk_%(table_name)s",
+}
+
 
 class Base(DeclarativeBase):
-    pass
+    metadata = MetaData(naming_convention=NAMING_CONVENTION)
 
 
 db = SQLAlchemy(model_class=Base)
@@ -101,6 +110,7 @@ class Loan(db.Model):
     issued_on: Mapped[date]
     due_on: Mapped[date]
     returned_on: Mapped[date | None]
+    returned_at: Mapped[datetime | None]  # the exact moment (UTC): undoing a return is allowed for a while after it
     outcome: Mapped[str | None] = mapped_column(String(10))  # good | damaged | lost
     renewals: Mapped[int] = mapped_column(default=0)
     issued_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
@@ -143,6 +153,10 @@ class Payment(db.Model):
     reference: Mapped[str | None] = mapped_column(String(80))
     received_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    # A receipt entered by mistake is voided, never deleted: the record stays, the money doesn't count.
+    voided_at: Mapped[datetime | None]
+    voided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    void_reason: Mapped[str | None] = mapped_column(String(200))
 
     member: Mapped[User] = relationship(foreign_keys=[member_id])
 
@@ -157,7 +171,7 @@ class Charge(db.Model):
     member_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     kind: Mapped[str] = mapped_column(String(10))  # overdue | damage | lost
     amount_paise: Mapped[int]
-    status: Mapped[str] = mapped_column(String(8), default="unpaid")  # unpaid | paid | waived
+    status: Mapped[str] = mapped_column(String(8), default="unpaid")  # unpaid | paid | waived | void
     created_on: Mapped[date]
     settled_on: Mapped[date | None]
     payment_id: Mapped[int | None] = mapped_column(ForeignKey("payments.id"))
@@ -166,6 +180,18 @@ class Charge(db.Model):
 
     loan: Mapped[Loan] = relationship()
     member: Mapped[User] = relationship(foreign_keys=[member_id])
+
+
+class ClosedDay(db.Model):
+    """A date the library is shut (a holiday). Nothing falls due on it and no fine builds up."""
+
+    __tablename__ = "closed_days"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[date] = mapped_column(unique=True)
+    reason: Mapped[str] = mapped_column(String(100))
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
 class AuditEntry(db.Model):

@@ -2,12 +2,13 @@
 
 import itertools
 import os
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import create_engine, text
 
-from library import create_app
+from library import create_app, utils
 from library.config import normalise_database_url
 from library.models import Loan, db
 
@@ -51,9 +52,19 @@ class Client:
         return self
 
 
-def make_app(tmp_path, **extra):
+def copy_status(admin, barcode):
+    books = admin.get(f"/api/books?q={barcode}").get_json()["books"]
+    return next(c["status"] for b in books for c in b["copies"] if c["barcode"] == barcode)
+
+
+def give_back(admin, barcode, condition="good"):
+    loan = admin.get(f"/api/loans/lookup?barcode={barcode}").get_json()["loan"]
+    return admin.post(f"/api/loans/{loan['id']}/return", {"condition": condition})
+
+
+def make_app(tmp_path, *, keep_data=False, **extra):
     url = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{tmp_path / 'test.db'}"
-    if not url.startswith("sqlite"):  # start every test from an empty database
+    if not url.startswith("sqlite") and not keep_data:  # start every test from an empty database
         engine = create_engine(normalise_database_url(url))
         with engine.begin() as connection:
             connection.execute(text("DROP SCHEMA public CASCADE"))
@@ -141,3 +152,40 @@ def age_loan(app):
             loan.due_on -= timedelta(days=days)
             db.session.commit()
     return _age
+
+
+class Clock:
+    """Freezes the time the app sees. It starts on Monday 7 December 2026, 10:00 in India.
+
+    Times are the library's local time (India). Move on with advance(hours=25) or jump with set()."""
+
+    def __init__(self, monkeypatch):
+        clock = self
+        self.utc = datetime(2026, 12, 7, 4, 30)
+
+        class Frozen(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                moment = clock.utc.replace(tzinfo=timezone.utc)
+                return moment.astimezone(tz) if tz else clock.utc
+
+        monkeypatch.setattr(utils, "datetime", Frozen)
+
+    def set(self, year, month, day, hour=10, minute=0):
+        local = datetime(year, month, day, hour, minute, tzinfo=ZoneInfo("Asia/Kolkata"))
+        self.utc = local.astimezone(timezone.utc).replace(tzinfo=None)
+
+    def advance(self, **kwargs):
+        self.utc += timedelta(**kwargs)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    return Clock(monkeypatch)
+
+
+@pytest.fixture
+def librarian(app, admin):
+    """A librarian (not an administrator), signed in."""
+    staff = admin.post("/api/staff", {"username": "desk", "name": "Desk", "role": "librarian"}).get_json()
+    return Client(app).first_login("desk", staff["temporary_password"])

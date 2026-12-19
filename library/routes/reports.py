@@ -9,10 +9,11 @@ from sqlalchemy import func, select
 
 from ..auth import admin_only, current_user, staff_only
 from ..models import AuditEntry, Book, Charge, Copy, Loan, Payment, User, db
-from ..serializers import loan_json, local_time, receipt_no
-from ..services.circulation import overdue_fine
+from ..serializers import loan_json, local_time
+from ..services import opening
+from ..services.circulation import due_date, overdue_fine
 from ..services.notify import send_reminders
-from ..utils import ApiError, csv_safe, rupees, today
+from ..utils import ApiError, csv_safe, receipt_no, rupees, today
 
 bp = Blueprint("reports", __name__, url_prefix="/api")
 
@@ -27,7 +28,8 @@ def report():
     copies = dict(db.session.execute(
         select(Copy.status, func.count()).join(Book).where(Book.archived.is_(False)).group_by(Copy.status)).all())
     overdue = db.session.scalars(
-        select(Loan).where(Loan.returned_on.is_(None), Loan.due_on < today()).order_by(Loan.due_on)).all()
+        select(Loan).where(Loan.returned_on.is_(None), Loan.due_on <= opening.overdue_cutoff(today()))
+        .order_by(Loan.due_on)).all()
     popular = db.session.execute(
         select(Book.title, Book.author, func.count(Loan.id).label("loans"))
         .join(Copy, Copy.book_id == Book.id).join(Loan, Loan.copy_id == Copy.id)
@@ -41,8 +43,9 @@ def report():
         members=db.session.scalar(
             select(func.count(User.id)).where(User.role == "member", User.active.is_(True))),
         money={
-            "charged": rupees(_sum(Charge.amount_paise)),
-            "collected": rupees(_sum(Payment.amount_paise)),
+            "charged": rupees(_sum(Charge.amount_paise, Charge.status != "void")),
+            "collected": rupees(_sum(Payment.amount_paise, Payment.voided_at.is_(None))),
+            "voided": rupees(_sum(Payment.amount_paise, Payment.voided_at.is_not(None))),
             "waived": rupees(_sum(Charge.amount_paise, Charge.status == "waived")),
             "outstanding": rupees(_sum(Charge.amount_paise, Charge.status == "unpaid")),
             "accruing": rupees(sum(overdue_fine(loan, loan.copy.book.price_paise) for loan in overdue)),
@@ -58,7 +61,7 @@ def _loans_rows():
     yield ["txn_id", "barcode", "title", "member_id", "name", "issued_on", "due_on", "returned_on", "outcome"]
     for loan in db.session.scalars(select(Loan).order_by(Loan.id)):
         yield [f"TXN-{loan.id:06d}", loan.copy.barcode, loan.copy.book.title, loan.member.code, loan.member.name,
-               loan.issued_on, loan.due_on, loan.returned_on, loan.outcome]
+               loan.issued_on, loan.due_on if loan.returned_on else due_date(loan), loan.returned_on, loan.outcome]
 
 
 def _books_rows():

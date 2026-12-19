@@ -2,7 +2,7 @@
 
 import { get, post, session } from "../api.js";
 import {
-  CHARGE_KINDS, add, attempt, day, field, fill, form, h, input, money, pageHead, plural, submit, toast,
+  CHARGE_KINDS, add, attempt, button, day, field, fill, form, h, input, money, pageHead, plural, submit, toast,
 } from "../dom.js";
 
 /** A box that is scanned into: selecting its text means the next scan replaces it. */
@@ -90,12 +90,19 @@ function returnCard(prefill) {
 
   function outcome({ loan, charges, total, held_for: held }) {
     const breakdown = charges.map((c) => `${CHARGE_KINDS[c.kind].toLowerCase()} ${money(c.amount)}`).join(", ");
+    const undo = button("Undo this return", async () => {
+      await post(`/api/loans/${loan.id}/undo-return`);
+      fill(result, h("p", { class: "notice info" },
+        `Return undone. “${loan.title}” is on loan to ${loan.member.name} again.`));
+      toast("Return undone.");
+    });
     return [
       h("p", { class: "notice good" }, `“${loan.title}” returned by ${loan.member.name}.`),
       total ? h("p", { class: "notice warn" }, `Charged ${money(total)} (${breakdown}). `,
         h("a", { href: `#/members/${loan.member.id}` }, "Collect payment")) : null,
       held ? h("p", { class: "notice info" }, h("strong", {}, "Set this copy aside "),
         `for ${held.member.name} (${held.member.member_id}) until ${day(held.ready_until)}.`) : null,
+      h("p", { class: "hint" }, "Scanned the wrong book? ", undo),
     ];
   }
 
@@ -143,7 +150,10 @@ export function desk(root, { params }) {
   add(root, pageHead("Circulation desk",
     h("span", { class: "info-chip" }, `${policy.loan_days}-day loans`),
     h("span", { class: "info-chip" }, `${money(policy.fine_per_day)} a day late fine`),
-    h("span", { class: "info-chip" }, `Up to ${policy.max_loans} books`)),
+    h("span", { class: "info-chip" }, `Up to ${policy.max_loans} books`),
+    policy.closed_weekdays.length
+      ? h("span", { class: "info-chip" }, `Closed ${policy.closed_weekdays.map((name) => name.slice(0, 3)).join(", ")}`)
+      : null),
   h("div", { class: "two-col" }, issue.element, returnCard(prefill)));
   if (!prefill) issue.focus();
 }

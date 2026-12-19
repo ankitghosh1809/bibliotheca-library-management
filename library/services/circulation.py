@@ -7,14 +7,15 @@ and/or the title's row (`lock`). Simultaneous requests for the same member or ti
 wait their turn, on PostgreSQL and SQLite alike. Always lock the member before the book.
 """
 
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 from flask import current_app
 from sqlalchemy import func, select, update
 
 from ..models import ACTIVE_HOLDS, Book, Charge, Copy, Hold, Loan, Payment, User, audit, db
-from ..utils import ApiError, rupees, to_paise, today
+from ..utils import ApiError, receipt_no, rupees, to_paise, today, utcnow
+from . import opening
 
 CONDITIONS = ("good", "damaged", "lost")
 PAYMENT_METHODS = ("cash", "upi", "card", "other")
@@ -50,8 +51,14 @@ def get_or_404(model, row_id, label):
 
 # ── Charges ───────────────────────────────────────────────────
 
+def due_date(loan) -> date:
+    """The day this loan is really due: its due date, or the next open day if the library is shut then."""
+    return opening.next_open_day(loan.due_on)
+
+
 def late_days(loan, on=None) -> int:
-    return max(0, ((on or today()) - loan.due_on).days)
+    """Open days since it fell due. Days the library is closed never count."""
+    return opening.days_past(loan.due_on, on or today())
 
 
 def overdue_fine(loan, price_paise: int) -> int:
@@ -135,7 +142,7 @@ def _release_copy(copy: Copy) -> None:
     if hold:
         hold.status = "ready"
         hold.copy_id = copy.id
-        hold.ready_until = today() + timedelta(days=_setting("HOLD_DAYS"))
+        hold.ready_until = opening.next_open_day(today() + timedelta(days=_setting("HOLD_DAYS")))
         copy.status = "held"
     else:
         copy.status = "available"
@@ -157,7 +164,8 @@ def serve_queue(book_id: int) -> None:
 def expire_holds(book_id: int) -> int:
     """Pass on copies that weren't collected in time. Caller must hold the book lock."""
     stale = db.session.scalars(
-        select(Hold).where(Hold.book_id == book_id, Hold.status == "ready", Hold.ready_until < today())
+        select(Hold).where(Hold.book_id == book_id, Hold.status == "ready",
+                           Hold.ready_until <= opening.overdue_cutoff(today()))
         .execution_options(populate_existing=True)
     ).all()
     for hold in stale:
@@ -213,8 +221,8 @@ def issue(member_code: str, barcode: str, staff: User) -> Loan:
                 _release_copy(other)
 
     issued = today()
-    loan = Loan(copy_id=copy.id, member_id=member.id, issued_on=issued,
-                due_on=issued + timedelta(days=_setting("LOAN_DAYS")), issued_by=staff.id)
+    loan = Loan(copy_id=copy.id, member_id=member.id, issued_on=issued, issued_by=staff.id,
+                due_on=opening.next_open_day(issued + timedelta(days=_setting("LOAN_DAYS"))))
     db.session.add(loan)
     db.session.flush()
     audit("issue", f"{barcode} to {member.code}, due {loan.due_on}", staff)
@@ -229,7 +237,7 @@ def return_loan(loan_id: int, condition: str, staff: User) -> tuple[Loan, list[C
 
     claimed = db.session.execute(
         update(Loan).where(Loan.id == loan_id, Loan.returned_on.is_(None))
-        .values(returned_on=today(), outcome=condition, received_by=staff.id)
+        .values(returned_on=today(), returned_at=utcnow(), outcome=condition, received_by=staff.id)
     )
     if claimed.rowcount != 1:
         raise ApiError("This book has already been returned.", 409)
@@ -271,10 +279,111 @@ def renew(loan_id: int, actor: User) -> Loan:
     if not member.active or unpaid_total(member.id):
         raise ApiError("Unpaid charges or a disabled account block renewal.", 409)
 
-    loan.due_on += timedelta(days=_setting("LOAN_DAYS"))
+    loan.due_on = opening.next_open_day(due_date(loan) + timedelta(days=_setting("LOAN_DAYS")))
     loan.renewals += 1
     audit("renew", f"{loan.copy.barcode} for {member.code}, now due {loan.due_on}", actor)
     return loan
+
+
+# ── Corrections ───────────────────────────────────────────────
+# Mistakes happen at a busy desk. These put things right and leave a trail in the audit log.
+
+def _soon_enough_to_undo(loan: Loan, staff: User) -> bool:
+    """Librarians can undo a return for UNDO_HOURS. Administrators always can."""
+    if staff.role == "admin":
+        return True
+    hours = _setting("UNDO_HOURS")  # 0 switches it off for librarians
+    return bool(hours) and loan.returned_at is not None and utcnow() - loan.returned_at <= timedelta(hours=hours)
+
+
+def undoable_returns(loans: list[Loan], staff: User) -> set[int]:
+    """Which of these past loans this staff member could undo right now: soon enough, and the copy
+    has not been lent again. (Unpaid-charge and shelf checks happen when they try.)"""
+    if not loans:
+        return set()
+    latest = dict(db.session.execute(
+        select(Loan.copy_id, func.max(Loan.id)).where(Loan.copy_id.in_({loan.copy_id for loan in loans}))
+        .group_by(Loan.copy_id)).all())
+    return {loan.id for loan in loans
+            if loan.returned_on and latest.get(loan.copy_id) == loan.id and _soon_enough_to_undo(loan, staff)}
+
+
+def undo_return(loan_id: int, staff: User) -> Loan:
+    """The book was scanned as returned by mistake: put it back on loan, and cancel the charges raised."""
+    loan = get_or_404(Loan, loan_id, "Loan")
+    member = lock(User, loan.member_id)
+    lock(Book, _fresh(Copy, loan.copy_id).book_id)
+    loan = _fresh(Loan, loan_id)
+    copy = _fresh(Copy, loan.copy_id)
+
+    if loan.returned_on is None:
+        raise ApiError("That book is still on loan.", 409)
+    if not _soon_enough_to_undo(loan, staff):
+        hours = _setting("UNDO_HOURS")
+        raise ApiError("Only an administrator can undo a return" + (f" after {hours} hours." if hours else "."), 403)
+    if db.session.scalar(select(Loan.id).where(Loan.copy_id == copy.id, Loan.id > loan.id).limit(1)):
+        raise ApiError("This copy has been lent again since, so that return can't be undone.", 409)
+
+    charges = db.session.scalars(
+        select(Charge).where(Charge.loan_id == loan.id).execution_options(populate_existing=True)).all()
+    paid = [c for c in charges if c.status == "paid"]
+    if paid:
+        raise ApiError(f"Money was taken for this return (receipt {receipt_no(paid[0].payment_id)}). "
+                       "An administrator must void that receipt first.", 409)
+
+    # The copy must still be exactly as the return left it.
+    outcome, returned_on = loan.outcome, loan.returned_on
+    waiting_hold = None
+    if outcome == "good" and copy.status == "held":
+        waiting_hold = db.session.scalar(select(Hold).where(Hold.copy_id == copy.id, Hold.status == "ready")
+                                         .execution_options(populate_existing=True))
+    if copy.status != ("available" if outcome == "good" else outcome) and waiting_hold is None:
+        raise ApiError(f"The copy has been marked {copy.status.replace('_', ' ')} since the return, "
+                       "so that return can't be undone.", 409)
+
+    reopened = db.session.execute(
+        update(Loan).where(Loan.id == loan.id, Loan.returned_on.is_not(None))
+        .values(returned_on=None, returned_at=None, outcome=None, received_by=None))
+    if reopened.rowcount != 1:
+        raise ApiError("That return was just undone by someone else.", 409)
+    if waiting_hold:  # their copy is back with the first member: they return to their place in the queue
+        waiting_hold.status, waiting_hold.copy_id, waiting_hold.ready_until = "waiting", None, None
+    for charge in charges:
+        if charge.status != "void":
+            charge.status, charge.settled_on = "void", charge.settled_on or today()
+    copy.status = "on_loan"
+    db.session.flush()
+    audit("undo return", f"{copy.barcode} for {member.code}: the return on {returned_on} ({outcome}) undone", staff)
+    return _fresh(Loan, loan_id)
+
+
+def change_due_date(loan_id: int, new_due: date, reason: str, staff: User) -> tuple[Loan, bool]:
+    """Move an open loan's due date. Returns the loan, and whether the date had to move to an open day."""
+    loan = get_or_404(Loan, loan_id, "Loan")
+    member = lock(User, loan.member_id)  # waits for a renewal in progress
+    loan = _fresh(Loan, loan_id)
+    if loan.returned_on:
+        raise ApiError("That book has already been returned.", 409)
+    if staff.role != "admin":
+        if late_days(loan):
+            raise ApiError("Only an administrator can change the due date of an overdue book.", 403)
+        if new_due < today():
+            raise ApiError("Only an administrator can set a due date in the past.", 403)
+    if new_due < loan.issued_on:
+        raise ApiError("The due date can't be before the day the book was issued.")
+    if new_due > today() + timedelta(days=365):
+        raise ApiError("The due date can be at most a year from now.")
+
+    current, landing = due_date(loan), opening.next_open_day(new_due)
+    if landing == current:
+        raise ApiError("The book is already due on that date.", 409)
+    changed = db.session.execute(
+        update(Loan).where(Loan.id == loan_id, Loan.returned_on.is_(None)).values(due_on=landing))
+    if changed.rowcount != 1:
+        raise ApiError("That book has just been returned.", 409)
+    loan = _fresh(Loan, loan_id)
+    audit("due date", f"{loan.copy.barcode} for {member.code}: {current} to {landing}: {reason}", staff)
+    return loan, landing != new_due
 
 
 # ── Holds ─────────────────────────────────────────────────────
@@ -391,3 +500,24 @@ def waive(charge_id: int, reason: str, admin: User) -> Charge:
     charge.status, charge.waived_by, charge.waive_reason, charge.settled_on = "waived", admin.id, reason, today()
     audit("waive", f"₹{rupees(charge.amount_paise)} for {charge.member.code}: {reason}", admin)
     return charge
+
+
+def void_payment(payment_id: int, reason: str, admin: User) -> Payment:
+    """A receipt was entered by mistake. It stays on record, but the money no longer counts
+    and the charges it covered are owed again."""
+    payment = get_or_404(Payment, payment_id, "Receipt")
+    member = lock(User, payment.member_id)
+    voided = db.session.execute(
+        update(Payment).where(Payment.id == payment_id, Payment.voided_at.is_(None))
+        .values(voided_at=utcnow(), voided_by=admin.id, void_reason=reason))
+    if voided.rowcount != 1:
+        raise ApiError("That receipt has already been voided.", 409)
+    payment = _fresh(Payment, payment_id)
+    charges = db.session.scalars(
+        select(Charge).where(Charge.payment_id == payment_id).execution_options(populate_existing=True)).all()
+    for charge in charges:
+        charge.status, charge.payment_id, charge.settled_on = "unpaid", None, None
+    which = ", ".join(str(c.id) for c in charges)
+    audit("void payment", f"{receipt_no(payment.id)} ₹{rupees(payment.amount_paise)} from {member.code} "
+                          f"(charges {which}): {reason}", admin)
+    return payment

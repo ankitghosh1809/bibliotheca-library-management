@@ -39,6 +39,21 @@ export function day(value) {
   return new Date(year, month - 1, date).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 }
 
+/** "2026-12-25" as "Fri, 25 Dec 2026". */
+export function dayWithWeekday(value) {
+  const [year, month, date] = value.split("-").map(Number);
+  return new Date(year, month - 1, date).toLocaleDateString("en-IN",
+    { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+}
+
+/** A date as a form field wants it, "2026-12-25", today plus `plusDays` on this computer's clock. */
+export function isoDate(plusDays = 0) {
+  const date = new Date();
+  date.setDate(date.getDate() + plusDays);
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")]
+    .join("-");
+}
+
 /** "2026-12-17 17:52", already in the library's time, as "17 Dec 2026, 17:52". */
 export function when(value) {
   const [date, time] = value.split(" ");
@@ -51,6 +66,7 @@ const LABELS = {
   available: "Available", on_loan: "On loan", held: "Reserved", damaged: "Damaged", lost: "Lost",
   withdrawn: "Withdrawn", good: "Returned", unpaid: "Unpaid", paid: "Paid", waived: "Waived",
   overdue: "Overdue", ready: "Ready", waiting: "Waiting", active: "Active", disabled: "Disabled",
+  void: "Cancelled", voided: "Voided",
 };
 export const label = (key) => LABELS[key] ?? key;
 export const tag = (key) => h("span", { class: `tag tag-${key}` }, label(key));

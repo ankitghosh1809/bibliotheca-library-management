@@ -4,7 +4,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
-from conftest import PASSWORD, Client
+from conftest import PASSWORD, Client, give_back
 
 N = 8
 
@@ -75,3 +75,40 @@ def test_one_returned_copy_is_offered_to_one_reservation(app, admin, add_book, a
     assert codes == {200: 2}
     statuses = sorted(c["status"] for c in admin.get("/api/books").get_json()["books"][0]["copies"])
     assert statuses == ["available", "held"]
+
+
+def test_undoing_a_return_and_lending_the_copy_again_have_one_winner(app, admin, add_book, add_member, issue):
+    add_book("C1")
+    first, second = add_member(), add_member()
+    target = issue(first, "C1").get_json()["loan"]["id"]
+    give_back(admin, "C1")
+    for _ in range(4):
+        codes = at_once(app, [post(f"/api/loans/{target}/undo-return", {}),
+                              post("/api/issue", {"member_id": second["code"], "barcode": "C1"})])
+        assert codes[409] == 1 and codes[200] + codes[201] == 1, codes
+        # whoever won, the copy is out on exactly one loan
+        target = admin.get("/api/loans/lookup?barcode=C1").get_json()["loan"]["id"]
+        assert give_back(admin, "C1").status_code == 200
+
+
+def test_one_undo_and_one_void_are_recorded(app, admin, add_book, add_member, issue):
+    add_book("C1", price=100)
+    member = add_member()
+    loan = issue(member, "C1").get_json()["loan"]
+    give_back(admin, "C1", "damaged")
+    receipt = admin.post(f"/api/members/{member['id']}/payments", {"method": "cash"}).get_json()["payment"]
+
+    codes = at_once(app, [post(f"/api/payments/{receipt['id']}/void", {"reason": "typo"})] * N)
+    assert codes == {200: 1, 409: N - 1}
+    codes = at_once(app, [post(f"/api/loans/{loan['id']}/undo-return", {})] * N)
+    assert codes == {200: 1, 409: N - 1}
+
+    figures = admin.get("/api/report").get_json()["money"]
+    assert (figures["charged"], figures["collected"], figures["voided"], figures["outstanding"]) == (0, 0, 150, 0)
+    assert admin.get(f"/api/members/{member['id']}").get_json()["unpaid"] == 0
+
+
+def test_the_same_day_closed_twice_at_once_is_recorded_once(app, admin):
+    codes = at_once(app, [post("/api/closed-days", {"from": "2026-12-25", "reason": "Christmas"})] * 4)
+    assert set(codes) <= {201, 409} and codes[201] >= 1, codes
+    assert len(admin.get("/api/closed-days").get_json()["days"]) == 1
