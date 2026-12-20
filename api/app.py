@@ -1,6 +1,3 @@
-import sys, os
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
 """
 Library Management System - Backend
 Description: A full-featured library management system with fine calculation,
@@ -13,10 +10,8 @@ import os
 from typing import Optional
 from datetime import datetime, timedelta
 from flask import Flask, request, jsonify, render_template
-from flask_cors import CORS
 
 app = Flask(__name__)
-CORS(app)
 
 # ──────────────────────────────────────────────
 #  Configuration
@@ -48,10 +43,6 @@ def _init_data():
             src = os.path.join(SEED_DIR, fname)
             if os.path.exists(src):
                 shutil.copy2(src, dest)
-            else:
-                # Create empty fallback
-                with open(dest, "w") as f:
-                    json.dump([], f)
 
 
 # Run once at import time (cold start)
@@ -85,15 +76,6 @@ def find_book_by_id(book_id: str, books: list) -> Optional[dict]:
     target = book_id.strip().upper()
     for book in books:
         if book["book_id"].upper() == target:
-            return book
-    return None
-
-
-def find_book_by_title(title: str, books: list) -> Optional[dict]:
-    """Return a book dict matching title (case-insensitive)."""
-    target = title.strip().lower()
-    for book in books:
-        if book["title"].lower() == target:
             return book
     return None
 

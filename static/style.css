@@ -40,6 +40,8 @@ body {
     flex-direction: column;
 }
 
+.hidden { display: none; }
+
 /* ── HEADER ── */
 .site-header {
     background: var(--ink);
@@ -320,8 +322,7 @@ body {
     color: var(--ink-soft);
     font-style: italic;
 }
-.field input,
-.field select {
+.field input {
     background: var(--bg);
     border: 1px solid var(--rule);
     border-radius: var(--radius);
@@ -332,8 +333,7 @@ body {
     outline: none;
     transition: border-color 0.18s, box-shadow 0.18s;
 }
-.field input:focus,
-.field select:focus {
+.field input:focus {
     border-color: var(--amber);
     box-shadow: 0 0 0 3px rgba(200,135,42,0.12);
 }
@@ -372,7 +372,6 @@ body {
 .btn-danger {
     background: var(--red-lite);
     color: var(--red);
-    border: none;
     padding: 6px 12px;
     font-size: 13px;
 }
@@ -464,7 +463,6 @@ body {
     font-size: 13.5px;
     color: var(--amber);
 }
-.fine-preview.hidden { display: none; }
 
 /* ── FILTER TABS ── */
 .filter-tabs {
@@ -623,7 +621,6 @@ body {
 .toast.success { background: var(--green); color: #fff; }
 .toast.error   { background: var(--red);   color: #fff; }
 .toast.info    { background: var(--ink);   color: #fdfaf4; }
-.toast.hidden  { display: none; }
 
 @keyframes slideIn {
     from { transform: translateY(20px); opacity: 0; }

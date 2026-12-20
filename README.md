@@ -23,7 +23,7 @@ A full-stack **Library Management System** built with **Python (Flask)** for the
 
 | Layer     | Technology                      |
 |-----------|---------------------------------|
-| Backend   | Python 3.10+, Flask, flask-cors |
+| Backend   | Python 3.10+, Flask             |
 | Frontend  | HTML5, CSS3, Vanilla JavaScript |
 | Storage   | JSON flat-files (no database)   |
 | Fonts     | Playfair Display, DM Sans, DM Mono (Google Fonts) |

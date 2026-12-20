@@ -197,7 +197,6 @@ async function borrowBook() {
 
 function initBorrow() {
     document.getElementById("borrowBtn").addEventListener("click", borrowBook);
-    loadAvailableForBorrow();
 }
 
 // ─────────────────────────────────────────────────
@@ -318,7 +317,6 @@ function initTransactions() {
             loadTransactions(btn.dataset.status);
         });
     });
-    loadTransactions();
 }
 
 // ─────────────────────────────────────────────────
@@ -374,7 +372,6 @@ async function loadReport() {
 
 function initReport() {
     document.getElementById("refreshReport").addEventListener("click", loadReport);
-    loadReport();
 }
 
 // ─────────────────────────────────────────────────
@@ -448,7 +445,6 @@ async function deleteBook(bookId) {
 
 function initManage() {
     document.getElementById("addBookBtn").addEventListener("click", addBook);
-    loadManage();
 }
 
 // ─────────────────────────────────────────────────

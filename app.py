@@ -1,9 +1,5 @@
-import sys, os
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
 """
 Library Management System - Backend
-Author: Your Name
 Description: A full-featured library management system with fine calculation,
              damage/loss penalties, due date tracking, and financial reporting.
 """
@@ -12,10 +8,8 @@ import json
 import os
 from datetime import datetime, timedelta
 from flask import Flask, request, jsonify, render_template
-from flask_cors import CORS
 
 app = Flask(__name__)
-CORS(app)
 
 # ──────────────────────────────────────────────
 #  Configuration
@@ -58,15 +52,6 @@ def find_book_by_id(book_id: str, books: list) -> dict | None:
     target = book_id.strip().upper()
     for book in books:
         if book["book_id"].upper() == target:
-            return book
-    return None
-
-
-def find_book_by_title(title: str, books: list) -> dict | None:
-    """Return a book dict matching title (case-insensitive)."""
-    target = title.strip().lower()
-    for book in books:
-        if book["title"].lower() == target:
             return book
     return None
 
@@ -131,7 +116,6 @@ def add_book():
 
     books = load_json(BOOKS_FILE)
 
-    # Duplicate ID check (case-insensitive)
     if find_book_by_id(payload["book_id"], books):
         return jsonify({"success": False, "message": "A book with this ID already exists."}), 409
 
@@ -200,13 +184,11 @@ def borrow_book():
     borrow_date = datetime.now().date()
     due_date    = borrow_date + timedelta(days=BORROW_PERIOD_DAYS)
 
-    # Update book record
     book["is_available"] = False
     book["borrowed_by"]  = {"name": borrower_name, "id": borrower_id}
     book["due_date"]     = due_date.strftime("%Y-%m-%d")
     save_json(BOOKS_FILE, books)
 
-    # Create transaction
     transaction = {
         "txn_id":        f"TXN{datetime.now().strftime('%Y%m%d%H%M%S')}",
         "book_id":       book["book_id"],
@@ -263,7 +245,6 @@ def return_book():
     books        = load_json(BOOKS_FILE)
     transactions = load_json(TRANSACTIONS_FILE)
 
-    # Find open transaction for this borrower (name-based, case-insensitive)
     open_txns = [
         t for t in transactions
         if t["borrower_name"].lower() == borrower_name.lower()
@@ -273,7 +254,6 @@ def return_book():
     if not open_txns:
         return jsonify({"success": False, "message": "No active borrowing found for this person."}), 404
 
-    # If multiple books borrowed, require book title
     if len(open_txns) > 1 and not book_title:
         titles = [t["book_title"] for t in open_txns]
         return jsonify({
@@ -282,7 +262,6 @@ def return_book():
             "borrowed_books": titles,
         }), 400
 
-    # Pick the right transaction
     if book_title:
         txn = next(
             (t for t in open_txns if t["book_title"].lower() == book_title.lower()),
@@ -297,7 +276,6 @@ def return_book():
     if not book:
         return jsonify({"success": False, "message": "Associated book record not found."}), 500
 
-    # ── Calculate charges ──
     fine    = 0.0
     penalty = 0.0
 
@@ -314,7 +292,6 @@ def return_book():
 
     total_charged = round(fine + penalty, 2)
 
-    # Update transaction
     txn["return_date"]   = datetime.now().strftime("%Y-%m-%d")
     txn["status"]        = status
     txn["fine"]          = fine
@@ -322,7 +299,6 @@ def return_book():
     txn["total_charged"] = total_charged
     save_json(TRANSACTIONS_FILE, transactions)
 
-    # Update book availability
     book["is_available"] = True
     book["borrowed_by"]  = None
     book["due_date"]     = None
